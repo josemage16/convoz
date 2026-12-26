@@ -1,98 +1,55 @@
-# ConVoz — Espacio de Charla (Landing Informativa y Flujo de Contratación)
+# ConVoz — Espacio de Charla (Plataforma en Google Cloud)
 
-Landing page informativa y flujo completo de contratación para **ConVoz**, servicio de contención telefónica, soporte emocional y acompañamiento holístico para adultos mayores.
+Landing page editorial y flujo completo de contratación para **ConVoz**, servicio de contención telefónica, soporte emocional y acompañamiento holístico para adultos mayores.
 
-Diseñada sin dependencias de compilación (HTML5, CSS3 y JavaScript puro) para publicar directamente en **GitHub Pages**, Netlify, Vercel o cualquier hosting estático.
+## Funcionalidades principales
+
+1. **Sección de información general**: presentación de ConVoz, enfoque holístico no clínico, pilares de servicio, garantías de confidencialidad (estándares HIPAA) y proceso paso a paso.
+2. **Sección de 3 productos**:
+   - **Llamadas Agendadas** (paquetes de 3, 6 o 9 llamadas de 20 minutos — USD 100 / 200 / 300)
+   - **Recordatorios Programados** (paquete de 5 recordatorios telefónicos — USD 100)
+   - **Chequeos Periódicos** (plan mensual con protocolo de reintento y aviso a familiares — USD 1.000/mes)
+   Cada producto cuenta con descripción completa y botón directo para iniciar la adquisición.
+3. **Relevamiento y guardado de datos del cliente en Firestore Enterprise**:
+   - Nombre, Apellido, Número celular con código internacional, Email, Fecha de nacimiento y País de residencia.
+   - Autenticación segura con **Firebase Auth (Google Sign-In)** y reglas de seguridad auditadas (5/5) en `firestore.rules`.
+4. **Pago a través de link de pago de dLocal Go**:
+   - Soporta creación y validación vía **dLocal Go Payments API** (`POST /v1/payments`, `GET /v1/payments/{id}` y webhook `POST /api/webhooks/dlocalgo`), enlaces estáticos de dLocal Go (`DLOCALGO_LINK_*`), y modo **Sandbox** para pruebas inmediatas.
+5. **Agendamiento en Google Calendar sobre slots disponibles**:
+   - Habilitado únicamente después de validar el pago.
+   - Consulta disponibilidad real (previniendo reservas duplicadas mediante transacciones atómicas en Firestore + **Google Calendar FreeBusy API** y creación de eventos con **Google Calendar Events API**).
+6. **Envío de email de confirmación con archivo PDF de Términos y Condiciones**:
+   - Genera dinámicamente el archivo `Terminos_y_Condiciones_ConVoz.pdf` personalizado con `pdfkit` (`GET /api/terms-pdf`).
+   - Envía correo con texto de confirmación y PDF adjunto mediante **Gmail API (`gmail.send`)** o **SMTP (`nodemailer`)**.
 
 ---
 
-## Estructura del proyecto
+## Arquitectura en Google Cloud
 
-```text
-convoz/
-├── index.html                      # Landing principal + Modal de contratación
-├── confirmacion.html               # Página post-pago dLocal Go -> actualiza Google Sheets -> Google Calendar
-├── css/styles.css                  # Sistema de diseño alineado al logo oficial de ConVoz
-├── js/
-│   ├── config.js                   # ÚNICO archivo a editar para cargar links (Apps Script, dLocal Go, Calendar, Instagram)
-│   ├── argentina-localidades.js    # 24 provincias de Argentina, localidades y prefijos de país
-│   ├── app.js                      # Lógica del formulario, validación, recordatorios y redirección a dLocal Go
-│   └── confirmacion.js             # Confirmación de pago en Google Sheets y agendador de Google Calendar
-├── google-apps-script/
-│   └── Code.gs                     # Backend para el Google Sheet oficial (registro + confirmación de pago + webhook dLocal Go)
-├── assets/
-│   ├── logo-convoz.png             # Logo oficial recortado con fondo transparente
-│   ├── logo-convoz-original.jpg    # Logo original
-│   └── hero-convoz.jpg             # Fotografía editorial principal
-└── sync-github.ps1                 # Script PowerShell para sincronizar con https://github.com/josemage16/convoz.git
+- **Google Cloud Run**: servidor Node.js / Express (`server.js`) que sirve la aplicación React + Vite (`dist/`) y las APIs REST (`/api/*`).
+- **Cloud Firestore Enterprise (`convoz-db`)**: colecciones `products`, `orders`, `bookings` y `bookedSlots` definidas en `firebase-blueprint.json` y protegidas con `firestore.rules`.
+- **Firebase Authentication**: inicio de sesión con Google (`GoogleAuthProvider`).
+- **Google Workspace APIs**: Google Calendar API (`calendar-json.googleapis.com`) y Gmail API (`gmail.googleapis.com`).
+
+---
+
+## Variables de entorno opcionales
+
+Copiá `.env.example` a `.env` para desarrollo local o configuralas en tu servicio de Cloud Run según las integraciones que actives:
+
+- `VITE_GOOGLE_CLIENT_ID`: OAuth 2.0 Web Client ID para habilitar sincronización directa de Google Calendar y envío con Gmail API desde el navegador (requiere recompilar `npm run build` antes de desplegar).
+- `DLOCALGO_API_KEY` / `DLOCALGO_SECRET_KEY` / `DLOCALGO_SANDBOX`: credenciales de la API de dLocal Go.
+- `DLOCALGO_LINK_LLAMADAS_3`, `DLOCALGO_LINK_LLAMADAS_6`, `DLOCALGO_LINK_LLAMADAS_9`, `DLOCALGO_LINK_RECORDATORIOS_5`, `DLOCALGO_LINK_CHEQUEOS_MENSUAL`: links de pago estáticos alternativos de dLocal Go.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`: configuración SMTP opcional para envío automático desde el backend.
+
+---
+
+## Desarrollo local
+
+```bash
+npm install
+npm run build
+npm start
 ```
 
----
-
-## Configuración paso a paso
-
-### 1. Conectar Google Sheets (guardar formulario + marcar pagos)
-
-Hoja oficial configurada en el script:
-`https://docs.google.com/spreadsheets/d/1PJCmhnUB4ROTOtIDs2LUj3wHYXqai7V5lhJXY0J2yYU/edit?usp=sharing`
-
-1. Abrí esa planilla de Google Sheets.
-2. En el menú superior entrá a **Extensiones → Apps Script**.
-3. Reemplazá el contenido inicial pegando todo el código de [`google-apps-script/Code.gs`](google-apps-script/Code.gs).
-4. Guardá el proyecto y hacé clic en **Implementar → Nueva implementación**.
-5. Elegí tipo **Aplicación web**:
-   - **Ejecutar como:** Yo
-   - **Quién tiene acceso:** Cualquier usuario
-6. Copiá la **URL de la aplicación web** (`https://script.google.com/macros/s/.../exec`).
-7. Pegala en [`js/config.js`](js/config.js) dentro de `googleSheets.appsScriptWebAppUrl`.
-
-> La primera vez que reciba un registro, el script creará automáticamente la pestaña **Registros ConVoz** y todos los encabezados (incluyendo estado de pago, fecha de confirmación e ID de transacción).
-
----
-
-### 2. Conectar links de pago de dLocal Go
-
-1. Generá en tu panel de **dLocal Go** los links de pago para cada servicio:
-   - `llamadas-3` — 3 Llamadas Agendadas ($100)
-   - `llamadas-6` — 6 Llamadas Agendadas ($200)
-   - `llamadas-9` — 9 Llamadas Agendadas ($300)
-   - `recordatorios-5` — 5 Recordatorios Programados ($100)
-   - `chequeos-mensual` — Chequeos Periódicos ($1.000/mes)
-2. Pegá cada enlace en `dlocalGo.paymentLinks` dentro de [`js/config.js`](js/config.js).
-3. En la configuración de cada pago en dLocal Go:
-   - **Success / Return URL:** `https://<tu-dominio>/confirmacion.html?payment=success`
-   - **Notification URL (Webhook opcional pero recomendado):** pegá tu misma `appsScriptWebAppUrl` de Google Apps Script. De este modo, incluso si el usuario cierra la ventana al terminar de pagar, la hoja de Google Sheets quedará marcada como **PAGADO**.
-
----
-
-### 3. Conectar el Agendador de Google Calendar
-
-1. En Google Calendar, creá una **Agenda de citas** (*Appointment Schedule*).
-2. Copiá el enlace de la página de reservas (`https://calendar.google.com/calendar/appointments/schedules/...`).
-3. Pegalo en `googleCalendar.schedulingUrl` dentro de [`js/config.js`](js/config.js) (también podés asignar calendarios específicos por modalidad en `schedulingUrlByProduct`).
-
----
-
-### 4. Cargar tu dirección de Instagram
-
-En [`js/config.js`](js/config.js), actualizá:
-```js
-instagramUrl: "https://www.instagram.com/tu_cuenta/",
-instagramConfigured: true,
-```
-
-El botón de WhatsApp ya se encuentra activo y apuntando a **`+598 94 460 486`** (`https://wa.me/59894460486`).
-
----
-
-## Sincronizar con GitHub (`josemage16/convoz.git`)
-
-1. Asegurate de tener Git instalado (en Windows podés instalarlo con `winget install --id Git.Git -e --source winget`).
-2. Abrí PowerShell en la carpeta del proyecto y ejecutá:
-   ```powershell
-   .\sync-github.ps1
-   ```
-3. Para publicar el sitio gratis en **GitHub Pages**:
-   - Entrá a `https://github.com/josemage16/convoz/settings/pages`
-   - En **Source**, elegí **Deploy from a branch** → rama `main` → carpeta `/ (root)` y guardá.
-   - En 1-2 minutos el sitio quedará online en `https://josemage16.github.io/convoz/`.
+La aplicación escuchará en `http://localhost:8080`.

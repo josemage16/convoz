@@ -1,0 +1,36 @@
+{
+  "name": "convoz-landing",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ConVoz — Landing page y plataforma de contratación con Firestore, dLocal Go, Google Calendar y confirmación por email con PDF.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node server.js",
+    "lint:rules": "eslint firestore.rules"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase": "^11.6.1",
+    "firebase-admin": "^13.2.0",
+    "lucide-react": "^0.487.0",
+    "nodemailer": "^6.10.0",
+    "pdfkit": "^0.16.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "0.0.2",
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "eslint": "^9.0.0",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.1"
+  }
+}

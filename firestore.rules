@@ -1,0 +1,169 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection products (ID: [a-z0-9-]+): Public ConVoz service catalog managed by server via firebase-admin.
+//   Fields: id (string), orderIndex (int), badge (string), name (string), tagline (string),
+//   description (string), durationMinutes (int), price (number), currency (string),
+//   priceDisplay (string), ctaLabel (string), highlights (list), variants (list), active (bool).
+// - Collection orders (ID: auto-generated): Per-user customer intake and acquisition order.
+//   Fields: ownerId (string, immutable, == request.auth.uid), orderCode (string),
+//   productId (string), productName (string), variantId (string), variantLabel (string),
+//   amount (number), currency (string), priceDisplay (string), durationMinutes (int),
+//   firstName (string), lastName (string), phoneCountryCode (string), phoneNumber (string),
+//   fullPhone (string, == phoneCountryCode + ' ' + phoneNumber), email (string),
+//   birthDate (string), country (string), notes (string),
+//   paymentStatus ('pending_payment'|'paid'|'failed'), paymentProvider ('dlocalgo'),
+//   paymentReference (string), paymentUrl (string), paidAt (string),
+//   bookingStatus ('unscheduled'|'scheduled'), bookingId (string),
+//   emailConfirmationStatus ('pending'|'sent_gmail'|'sent_smtp'|'ready'),
+//   createdAt (string ISO-8601 UTC), updatedAt (string ISO-8601 UTC).
+// - Collection bookings (ID: auto-generated): Confirmed appointment created atomically by server.
+//   Fields: ownerId (string), orderId (string), orderCode (string), productId (string),
+//   productName (string), customerName (string), customerEmail (string), customerPhone (string),
+//   slotKey (string), startIso (string), endIso (string), timeZone (string),
+//   googleCalendarEventId (string), googleCalendarHtmlLink (string), emailSent (bool),
+//   emailDeliveryMethod (string), emailSentAt (string), gmailMessageId (string),
+//   termsPdfAttached (bool), createdAt (string).
+// - Collection bookedSlots (ID: YYYY-MM-DD_HH:mm): Non-PII slot lock managed exclusively by server.
+//
+// Access Matrix:
+// - products: get/list -> public (catalog has no PII); create/update/delete -> server only (false).
+// - orders: get/list -> owner only (resource.data.ownerId == request.auth.uid);
+//           create -> authenticated owner only with exact catalog/pricing tuple enforcement,
+//                     fullPhone consistency, strict ISO-8601 timestamps, and locked unpaid/unscheduled state;
+//           update/delete -> server only (false; payment validation and booking transitions run via Admin SDK).
+// - bookings: get/list -> owner only (resource.data.ownerId == request.auth.uid);
+//             create/update/delete -> server only (false; created via atomic server transaction).
+// - bookedSlots: read/write -> server only (false; queried via /api/slots and locked in server transactions).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 160
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidIsoTimestamp(ts) {
+      return ts is string
+        && ts.size() >= 20
+        && ts.size() <= 27
+        && ts.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$");
+    }
+
+    function isValidCatalogTuple(data) {
+      return (
+          data.productId == 'llamadas-agendadas'
+          && data.productName == 'Llamadas Agendadas'
+          && data.durationMinutes == 20
+          && data.currency == 'USD'
+          && (
+            (data.variantId == 'llamadas-3' && data.variantLabel == 'Paquete Inicial — 3 Llamadas' && data.amount == 100 && data.priceDisplay == 'USD 100')
+            || (data.variantId == 'llamadas-6' && data.variantLabel == 'Recomendado — 6 Llamadas' && data.amount == 200 && data.priceDisplay == 'USD 200')
+            || (data.variantId == 'llamadas-9' && data.variantLabel == 'Acompañamiento Integral — 9 Llamadas' && data.amount == 300 && data.priceDisplay == 'USD 300')
+          )
+        )
+        || (
+          data.productId == 'recordatorios-programados'
+          && data.productName == 'Recordatorios Programados'
+          && data.durationMinutes == 15
+          && data.currency == 'USD'
+          && data.variantId == 'recordatorios-5'
+          && data.variantLabel == 'Paquete de 5 Recordatorios'
+          && data.amount == 100
+          && data.priceDisplay == 'USD 100'
+        )
+        || (
+          data.productId == 'chequeos-periodicos'
+          && data.productName == 'Chequeos Periódicos'
+          && data.durationMinutes == 15
+          && data.currency == 'USD'
+          && data.variantId == 'chequeos-mensual'
+          && data.variantLabel == 'Suscripción Mensual — Chequeos Periódicos'
+          && data.amount == 1000
+          && data.priceDisplay == 'USD 1.000 / mes'
+        );
+    }
+
+    function isValidNewOrder(data) {
+      return data.keys().hasAll([
+          'ownerId', 'orderCode', 'productId', 'productName', 'variantId', 'variantLabel',
+          'amount', 'currency', 'priceDisplay', 'durationMinutes',
+          'firstName', 'lastName', 'phoneCountryCode', 'phoneNumber', 'fullPhone',
+          'email', 'birthDate', 'country', 'notes',
+          'paymentStatus', 'paymentProvider', 'paymentReference', 'paymentUrl', 'paidAt',
+          'bookingStatus', 'bookingId', 'emailConfirmationStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orderCode', 'productId', 'productName', 'variantId', 'variantLabel',
+          'amount', 'currency', 'priceDisplay', 'durationMinutes',
+          'firstName', 'lastName', 'phoneCountryCode', 'phoneNumber', 'fullPhone',
+          'email', 'birthDate', 'country', 'notes',
+          'paymentStatus', 'paymentProvider', 'paymentReference', 'paymentUrl', 'paidAt',
+          'bookingStatus', 'bookingId', 'emailConfirmationStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.orderCode is string
+        && data.orderCode.size() <= 32
+        && data.orderCode.matches("^CV-[0-9]{8}-[A-Z0-9]{4,8}$")
+        && isValidCatalogTuple(data)
+        && data.firstName is string
+        && data.firstName.size() >= 2
+        && data.firstName.size() <= 80
+        && data.lastName is string
+        && data.lastName.size() >= 2
+        && data.lastName.size() <= 80
+        && data.phoneCountryCode is string
+        && data.phoneCountryCode.matches("^[+][0-9]{1,4}$")
+        && data.phoneNumber is string
+        && data.phoneNumber.matches("^[0-9]{6,15}$")
+        && data.fullPhone is string
+        && data.fullPhone == data.phoneCountryCode + ' ' + data.phoneNumber
+        && isValidEmail(data.email)
+        && data.birthDate is string
+        && data.birthDate.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        && data.country is string
+        && data.country.size() >= 2
+        && data.country.size() <= 80
+        && data.notes is string
+        && data.notes.size() <= 500
+        && data.paymentStatus == 'pending_payment'
+        && data.paymentProvider == 'dlocalgo'
+        && data.paymentReference == ''
+        && data.paymentUrl == ''
+        && data.paidAt == ''
+        && data.bookingStatus == 'unscheduled'
+        && data.bookingId == ''
+        && data.emailConfirmationStatus == 'pending'
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt)
+        && data.createdAt == data.updatedAt;
+    }
+
+    match /products/{productId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated() && isValidNewOrder(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /bookings/{bookingId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /bookedSlots/{slotKey} {
+      allow read, write: if false;
+    }
+  }
+}
